@@ -5,6 +5,7 @@ use gpui::{
 use gpui_mobile::components::material::{MaterialTheme, TopAppBar, Dropdown, FilledButton};
 use super::{Router};
 use yomichan_rs::settings::core::{AnkiField, FieldIndex, AnkiTermFieldType};
+use std::time::Duration;
 
 pub struct AnkiSettingsState {
     pub deck_names: Vec<String>,
@@ -17,6 +18,7 @@ pub struct AnkiSettingsState {
     pub deck_dropdown_open: bool,
     pub model_dropdown_open: bool,
     pub field_dropdowns_open: Vec<bool>,
+    pub save_status: Option<String>,
 }
 
 impl AnkiSettingsState {
@@ -32,6 +34,7 @@ impl AnkiSettingsState {
             deck_dropdown_open: false,
             model_dropdown_open: false,
             field_dropdowns_open: Vec::new(),
+            save_status: None,
         }
     }
 
@@ -77,6 +80,11 @@ impl AnkiSettingsState {
                 AnkiTermFieldType::Frequency(name) => {
                     if let Some(i) = self.model_fields.iter().position(|f| f == &name) {
                         self.field_mappings[i] = Some(AnkiField::Frequency);
+                    }
+                }
+                AnkiTermFieldType::Deinflections(name) => {
+                    if let Some(i) = self.model_fields.iter().position(|f| f == &name) {
+                        self.field_mappings[i] = Some(AnkiField::Deinflections);
                     }
                 }
             }
@@ -136,12 +144,32 @@ impl AnkiSettingsState {
     }
     
     pub fn select_deck(this: &Entity<Self>, idx: usize, global_yomichan: crate::GlobalYomichan, cx: &mut Context<Router>) {
-        let ycd = global_yomichan.read();
-        let _ = ycd.anki().select_deck(idx);
+        {
+            let ycd = global_yomichan.read();
+            let _ = ycd.anki().select_deck(idx);
+            let _ = ycd.update_options();
+        }
         this.update(cx, |s, _| {
             s.selected_deck = Some(idx);
             s.deck_dropdown_open = false;
+            s.save_status = Some("Deck Saved!".into());
         });
+        
+        let this_weak = this.downgrade();
+        cx.spawn(move |_, cx: &mut AsyncApp| {
+            let mut cx = cx.clone();
+            let this_weak = this_weak.clone();
+            async move {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                if let Some(this) = this_weak.upgrade() {
+                    this.update(&mut cx, |s, cx| {
+                        s.save_status = None;
+                        cx.notify();
+                    });
+                }
+            }
+        }).detach();
+        
         cx.notify();
     }
 
@@ -150,6 +178,7 @@ impl AnkiSettingsState {
             let ycd = global_yomichan.read();
             let anki = ycd.anki();
             let _ = anki.select_model(idx);
+            let _ = ycd.update_options();
             let model_fields = anki.field_names(idx);
 
             let mappings = {
@@ -167,14 +196,31 @@ impl AnkiSettingsState {
             s.apply_existing_mappings(existing_mappings);
             s.field_dropdowns_open = vec![false; s.model_fields.len()];
             s.model_dropdown_open = false;
+            s.save_status = Some("Model Saved!".into());
         });
+        
+        let this_weak = this.downgrade();
+        cx.spawn(move |_, cx: &mut AsyncApp| {
+            let mut cx = cx.clone();
+            let this_weak = this_weak.clone();
+            async move {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                if let Some(this) = this_weak.upgrade() {
+                    this.update(&mut cx, |s, cx| {
+                        s.save_status = None;
+                        cx.notify();
+                    });
+                }
+            }
+        }).detach();
+        
         cx.notify();
     }
 
-    pub fn set_mapping(this: &Entity<Self>, field_idx: usize, field_type: AnkiField, cx: &mut Context<Router>) {
+    pub fn set_mapping(this: &Entity<Self>, field_idx: usize, field_type: Option<AnkiField>, cx: &mut Context<Router>) {
         this.update(cx, |s, _| {
             if field_idx < s.field_mappings.len() {
-                s.field_mappings[field_idx] = Some(field_type);
+                s.field_mappings[field_idx] = field_type;
                 s.field_dropdowns_open[field_idx] = false;
             }
         });
@@ -195,6 +241,7 @@ impl AnkiSettingsState {
                     AnkiField::SentenceAudio => FieldIndex::SentenceAudio(i),
                     AnkiField::Image => FieldIndex::Image(i),
                     AnkiField::Frequency => FieldIndex::Frequency(i),
+                    AnkiField::Deinflections => FieldIndex::Deinflections(i),
                 };
                 mappings.push(m);
             }
@@ -207,6 +254,27 @@ impl AnkiSettingsState {
         if let Err(e) = ycd.update_options() {
             log::error!("Failed to update options: {:?}", e);
         }
+        
+        this.update(cx, |s, _| {
+            s.save_status = Some("Mappings Saved!".into());
+        });
+        
+        let this_weak = this.downgrade();
+        cx.spawn(move |_, cx: &mut AsyncApp| {
+            let mut cx = cx.clone();
+            let this_weak = this_weak.clone();
+            async move {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                if let Some(this) = this_weak.upgrade() {
+                    this.update(&mut cx, |s, cx| {
+                        s.save_status = None;
+                        cx.notify();
+                    });
+                }
+            }
+        }).detach();
+        
+        cx.notify();
         log::info!("Anki settings saved");
     }
 }
@@ -237,14 +305,16 @@ pub fn render(
     let global_yomichan = cx.global::<crate::GlobalYomichan>().clone();
 
     let available_fields = vec![
-        ("Term", AnkiField::Term),
-        ("Reading", AnkiField::Reading),
-        ("Sentence", AnkiField::Sentence),
-        ("Definition", AnkiField::Definition),
-        ("Term Audio", AnkiField::TermAudio),
-        ("Sentence Audio", AnkiField::SentenceAudio),
-        ("Image", AnkiField::Image),
-        ("Frequency", AnkiField::Frequency),
+        ("None", None),
+        ("Term", Some(AnkiField::Term)),
+        ("Reading", Some(AnkiField::Reading)),
+        ("Sentence", Some(AnkiField::Sentence)),
+        ("Definition", Some(AnkiField::Definition)),
+        ("Term Audio", Some(AnkiField::TermAudio)),
+        ("Sentence Audio", Some(AnkiField::SentenceAudio)),
+        ("Image", Some(AnkiField::Image)),
+        ("Frequency", Some(AnkiField::Frequency)),
+        ("Deinflections", Some(AnkiField::Deinflections)),
     ];
 
     div()
@@ -322,6 +392,11 @@ pub fn render(
                     dropdown
                 })
         )
+        .child(if let Some(status) = &state_read.save_status {
+            div().child(status.clone()).text_color(rgb(crate::screens::GREEN))
+        } else {
+            div()
+        })
         .child(if !state_read.model_fields.is_empty() {
             div()
                 .flex()

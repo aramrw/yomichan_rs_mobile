@@ -5,6 +5,9 @@ edition = "2021"
 description = "Cross-platform GPUI dictionary app for Android and iOS"
 publish = false
 
+[workspace]
+
+
 [lib]
 name = "gpui_mobile_example"
 crate-type = ["cdylib", "staticlib", "lib"]

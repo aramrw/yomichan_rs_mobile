@@ -463,7 +463,7 @@ fn render_dictionary_entry(
         for (gloss_idx, gloss) in def.entries.iter().enumerate() {
             let lookup_handler = lookup_handler.clone();
             let key = format!("entry-{}-def-{}-gloss-{}", entry_idx, def_idx, gloss_idx);
-            let text = SharedString::from(gloss.plain_text.clone());
+            let text = SharedString::from(gloss.to_plain_text().to_string());
 
             let view = search_state_handle.update(cx, |state: &mut SearchState, cx| {
                 state.get_or_create_view(&key, text, theme, lookup_handler, cx)

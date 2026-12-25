@@ -108,11 +108,25 @@ pub fn main(cx: &mut App) {
         .or_else(|_| gpui_mobile::packages::path_provider::documents_directory())
         .expect("Failed to get persistent data directory");
     
+    log::info!("DATA DIRECTORY IS AT: {:?}", data_dir);
+
     if !data_dir.exists() {
         std::fs::create_dir_all(&data_dir).expect("could not create data dir");
     }
 
     let yomichan_instance = Yomichan::new(&data_dir).expect("Failed to initialize Yomichan");
+    
+    // Log the initially loaded Anki Fields
+    match yomichan_instance.options().read().get_current_profile() {
+        Ok(profile_ptr) => {
+            let fields = profile_ptr.read().anki_options().anki_fields().clone();
+            log::info!("INITIAL LOADED ANKI FIELDS: {:?}", fields);
+        }
+        Err(e) => {
+            log::error!("FAILED TO GET CURRENT PROFILE: {:?}", e);
+        }
+    }
+    
     let yomichan_lock = Arc::new(parking_lot::RwLock::new(yomichan_instance.into()));
 
     // Ensure default language
